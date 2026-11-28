@@ -3,3 +3,4 @@ tdd-workflow   https://github.com/affaan-m/ECC   4adeee6
 security-scan   https://github.com/affaan-m/ECC   4adeee6
 mcp-dependency-review   https://github.com/affaan-m/ECC   4adeee6
 python-testing   https://github.com/affaan-m/ECC   4adeee6
+graphify   https://github.com/Graphify-Labs/graphify   5d962d2
