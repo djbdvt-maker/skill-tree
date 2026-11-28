@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# skill: manage the skill library (list / add / update / status)
+set -uo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+CACHE="${SKILL_CACHE:-$HOME/.cache/skill-tree}"
+PAGER_CMD="${PAGER:-less}"
+cd "$ROOT" || exit 1
+
+die() { echo "error: $*" >&2; exit 1; }
+
+usage() {
+cat <<'USAGE'
+usage:
+  skill list <repo-url> [keyword]              list skills in an upstream repo
+  skill add <repo-url> <name>... [--no-push]   review, add, commit, push
+  skill update [--no-push]                     check pinned skills for upstream changes
+  skill status                                 show what is in the library
+USAGE
+}
+
+fetch_repo() {
+  local url="$1"
+  case "$url" in https://*) ;; *) die "use an https:// URL";; esac
+  local dir="$CACHE/$(echo "${url%.git}" | sed 's|^https://||; s|[/:]|__|g')"
+  mkdir -p "$CACHE"
+  if [ -d "$dir/.git" ]; then
+    git -C "$dir" fetch --depth 1 -q origin HEAD >&2 && git -C "$dir" reset --hard -q FETCH_HEAD >&2 || die "could not update $url"
+  else
+    git clone --depth 1 -q "$url" "$dir" >&2 || die "could not clone $url"
+  fi
+  echo "$dir"
+}
+
+locate() {  # $1 = repo dir, $2 = skill name
+  local d="$1/skills/$2"
+  [ -f "$d/SKILL.md" ] || d=$(find "$1" -type d -name "$2" -not -path '*/node_modules/*' -not -path '*/.git/*' -exec test -f '{}/SKILL.md' \; -print | head -n1)
+  echo "$d"
+}
+
+review() {  # $1 = skill dir
+  local d="$1"
+  {
+    echo "=== $d"
+    echo "--- files:"; (cd "$d" && find . -type f | sort)
+    echo; echo "--- SCRIPTS / executables (READ THESE):"
+    find "$d" -type f \( -name '*.sh' -o -name '*.py' -o -name '*.js' -o -name '*.ts' -o -name '*.rb' -o -name '*.pl' -o -perm -u+x \) | sed "s|^$d/||" | sort | { grep . || echo "none"; }
+    echo; echo "--- references outside this folder:"
+    grep -nE '\.\./|agents/|hooks/|commands/|rules/' "$d/SKILL.md" || echo "none found"
+    echo; echo "--- risky patterns (a hint, NOT a substitute for reading):"
+    grep -rnE 'curl|wget|eval|exec\(|rm -rf|base64|sudo|ssh|\.env|os\.system|subprocess' "$d" || echo "no obvious flags"
+    echo; echo "--- SKILL.md:"; cat "$d/SKILL.md"
+  } | "$PAGER_CMD"
+}
+
+confirm() { local a; read -r -p "$1 [type 'yes'] " a; [ "$a" = "yes" ]; }
+
+rebuild() { [ -f tools/build_catalog.py ] && python3 tools/build_catalog.py; return 0; }
+
+finish() {  # $1 = commit message, $2 = push flag (1/0)
+  rebuild
+  git add skills sources.txt
+  git commit -q -m "$1" || { echo "nothing to commit"; return; }
+  if [ "$2" -eq 1 ]; then
+    if git push -q; then echo "pushed."; else echo "push failed; fix and run: git push"; fi
+  else
+    echo "committed locally."
+  fi
+}
+
+cmd_list() {
+  [ $# -ge 1 ] || { usage; exit 1; }
+  local dir; dir=$(fetch_repo "$1") || exit 1
+  find "$dir" -name SKILL.md -not -path '*/node_modules/*' -not -path '*/.git/*' \
+    | sed "s|^$dir/||; s|/SKILL.md$||" | sort \
+    | { if [ -n "${2:-}" ]; then grep -i -- "$2"; else cat; fi; }
+}
+
+cmd_add() {
+  local push=1 args=() a
+  for a in "$@"; do if [ "$a" = "--no-push" ]; then push=0; else args+=("$a"); fi; done
+  [ ${#args[@]} -ge 2 ] || { usage; exit 1; }
+  local url="${args[0]}" names=("${args[@]:1}")
+  local dir; dir=$(fetch_repo "$url") || exit 1
+  local commit; commit=$(git -C "$dir" rev-parse --short HEAD)
+  local added=() n d
+  for n in "${names[@]}"; do
+    d=$(locate "$dir" "$n")
+    if [ -z "$d" ] || [ ! -f "$d/SKILL.md" ]; then echo "skip: '$n' not found"; continue; fi
+    if [ -e "skills/$n" ]; then echo "skip: '$n' already in library (use: skill update)"; continue; fi
+    review "$d"
+    if confirm "Add '$n' (you reviewed SKILL.md and every script)?"; then
+      cp -r "$d" "skills/$n"
+      if [ -f "$dir/LICENSE" ] && [ ! -f "skills/$n/LICENSE" ]; then cp "$dir/LICENSE" "skills/$n/LICENSE"; fi
+      printf '%s   %s   %s\n' "$n" "${url%.git}" "$commit" >> sources.txt
+      added+=("$n"); echo "added $n"
+    else
+      echo "skipped $n"
+    fi
+  done
+  if [ ${#added[@]} -gt 0 ]; then finish "add ${added[*]} (reviewed)" "$push"; else echo "nothing added."; fi
+}
+
+cmd_update() {
+  local push=1; [ "${1:-}" = "--no-push" ] && push=0
+  local changed=() name url commit dir d
+  while read -r -u 3 name url commit _; do
+    [ -z "${name:-}" ] && continue
+    case "$url" in https://*) ;; *) continue;; esac
+    [ -d "skills/$name" ] || continue
+    dir=$(fetch_repo "$url") || continue
+    d=$(locate "$dir" "$name")
+    if [ -z "$d" ] || [ ! -f "$d/SKILL.md" ]; then echo "$name: no longer found upstream"; continue; fi
+    if diff -rq -x LICENSE "skills/$name" "$d" >/dev/null; then echo "$name: up to date"; continue; fi
+    echo "$name: upstream differs (diff shows your copy -> upstream)"
+    diff -ru -x LICENSE "skills/$name" "$d" | "$PAGER_CMD"
+    if confirm "Apply upstream changes to '$name' (you reviewed any new scripts)?"; then
+      rm -rf "skills/$name"; cp -r "$d" "skills/$name"
+      if [ -f "$dir/LICENSE" ] && [ ! -f "skills/$name/LICENSE" ]; then cp "$dir/LICENSE" "skills/$name/LICENSE"; fi
+      awk -v n="$name" -v c="$(git -C "$dir" rev-parse --short HEAD)" '$1==n{print $1"   "$2"   "c; next}1' sources.txt > sources.tmp && mv sources.tmp sources.txt
+      changed+=("$name")
+    fi
+  done 3< sources.txt
+  if [ ${#changed[@]} -gt 0 ]; then finish "update ${changed[*]} (reviewed)" "$push"; else echo "no updates applied."; fi
+}
+
+cmd_status() {
+  echo "Skills in library: $(find skills -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)"
+  echo; column -t sources.txt 2>/dev/null || cat sources.txt
+}
+
+case "${1:-}" in
+  list)   shift; cmd_list "$@";;
+  add)    shift; cmd_add "$@";;
+  update) shift; cmd_update "$@";;
+  status) cmd_status;;
+  *)      usage;;
+esac
