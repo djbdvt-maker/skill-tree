@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# skill-core: choose which skills are always-on (global) and audit the library
+set -uo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+cd "$ROOT" || exit 1
+touch core.txt
+
+# where agents read GLOBAL skills (edit if yours differ)
+TARGETS=(
+  "$HOME/.claude/skills"           # Claude Code
+  "$HOME/.gemini/config/skills"    # Antigravity global
+)
+LOGS="${SKILL_LOGS:-$HOME/.claude/projects}"   # Claude Code session logs (usage stats)
+
+usage() {
+cat <<'USAGE'
+usage:
+  skill-core list                 show always-on (core) skills
+  skill-core add <name>...        make skills always-on, then sync
+  skill-core remove <name>...     take skills out of the always-on set, then sync
+  skill-core sync                 link core skills (+ catalog if built) into each agent
+  skill-core report               size, usage and keep/cut/promote hints for every skill
+USAGE
+}
+
+ours() { [ -L "$1" ] || return 1; case "$(readlink "$1")" in "$ROOT"/skills/*|"$ROOT"/catalog) return 0;; esac; return 1; }
+
+cmd_sync() {
+  local t l n name
+  for t in "${TARGETS[@]}"; do
+    mkdir -p "$t"
+    for l in "$t"/*; do                       # drop links we made that are no longer core
+      { [ -e "$l" ] || [ -L "$l" ]; } || continue
+      ours "$l" || continue
+      n=$(basename "$l"); [ "$n" = "skill-catalog" ] && continue
+      grep -qxF "$n" core.txt || { rm "$l"; echo "removed $l"; }
+    done
+    while read -r name; do
+      [ -z "$name" ] && continue
+      [ -f "skills/$name/SKILL.md" ] || { echo "skip $name: not in skills/"; continue; }
+      if [ -e "$t/$name" ] && ! ours "$t/$name"; then echo "skip $t/$name: exists and is not ours"; continue; fi
+      ln -sfn "$ROOT/skills/$name" "$t/$name"
+    done < core.txt
+    [ -f catalog/SKILL.md ] && ln -sfn "$ROOT/catalog" "$t/skill-catalog"
+  done
+  echo "synced $(grep -c . core.txt) core skill(s) to ${#TARGETS[@]} location(s). Restart your agent sessions."
+  echo "Remember to commit: git add core.txt && git commit -m 'update core skills' && git push"
+}
+
+cmd_add() {
+  local n
+  for n in "$@"; do
+    [ -f "skills/$n/SKILL.md" ] || { echo "no such skill in library: $n"; continue; }
+    grep -qxF "$n" core.txt || echo "$n" >> core.txt
+  done
+  cmd_sync
+}
+
+cmd_remove() {
+  local n
+  for n in "$@"; do grep -vxF "$n" core.txt > core.tmp; mv core.tmp core.txt; done
+  cmd_sync
+}
+
+cmd_report() {
+  python3 - "$ROOT" "$LOGS" <<'PY'
+import sys, os, re, glob, subprocess, time
+root, logs = sys.argv[1], sys.argv[2]
+core = {l.strip() for l in open(os.path.join(root, 'core.txt')) if l.strip()}
+sdir = os.path.join(root, 'skills')
+names = sorted(d for d in os.listdir(sdir) if os.path.isfile(os.path.join(sdir, d, 'SKILL.md')))
+
+def fm(path):
+    t = open(path, encoding='utf-8', errors='replace').read()
+    p = t.split('---', 2)
+    if not t.startswith('---') or len(p) < 3: return {}
+    try:
+        import yaml
+        d = yaml.safe_load(p[1])
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {m.group(1): m.group(2).strip().strip('"\'') for m in re.finditer(r'^([\w-]+):\s*(.*)$', p[1], re.M)}
+
+pats = {n: re.compile(r'skills/%s/SKILL\.md|"skill"\s*:\s*"%s"' % (re.escape(n), re.escape(n))) for n in names}
+sessions = {n: 0 for n in names}
+projects = {n: set() for n in names}
+files = glob.glob(os.path.join(logs, '**', '*.jsonl'), recursive=True)
+for f in files:
+    proj = os.path.relpath(f, logs).split(os.sep)[0]
+    if 'skill-tree' in proj: continue          # don't count sessions spent building this library
+    try: text = open(f, encoding='utf-8', errors='replace').read()
+    except OSError: continue
+    for n, p in pats.items():
+        if p.search(text):
+            sessions[n] += 1; projects[n].add(proj)
+
+def age_days(n):
+    out = subprocess.run(['git', 'log', '--diff-filter=A', '--format=%ct', '--', 'skills/' + n],
+                         cwd=root, capture_output=True, text=True).stdout.split()
+    return int((time.time() - int(out[-1])) / 86400) if out else 0
+
+print(f"{'skill':32} {'tier':8} {'~tok':>5} {'sess':>5} {'proj':>5} {'age':>5}  hint")
+core_tok = lib_tok = 0
+for n in names:
+    d = fm(os.path.join(sdir, n, 'SKILL.md'))
+    tok = (len(str(d.get('name', n))) + len(' '.join(str(d.get('description', '')).split()))) // 4 + 1
+    tier = 'core' if n in core else 'library'
+    s, p, a = sessions[n], len(projects[n]), age_days(n)
+    if tier == 'core':
+        core_tok += tok; hint = 'demote?' if a >= 30 and p == 0 else 'ok'
+    else:
+        lib_tok += tok
+        hint = 'promote?' if p >= 3 else ('cut?' if a >= 30 and s == 0 else 'ok')
+    print(f"{n[:32]:32} {tier:8} {tok:>5} {s:>5} {p:>5} {a:>5}  {hint}")
+print(f"\nAlways-on (core) cost: ~{core_tok} tokens in every session.")
+print(f"Library descriptions: ~{lib_tok} tokens, paid only when the catalog is opened.")
+print(f"Scanned {len(files)} Claude Code log files in {logs}. Counts are a rough hint, not proof.")
+PY
+}
+
+case "${1:-}" in
+  list)   cat core.txt;;
+  add)    shift; [ $# -ge 1 ] || { usage; exit 1; }; cmd_add "$@";;
+  remove) shift; [ $# -ge 1 ] || { usage; exit 1; }; cmd_remove "$@";;
+  sync)   cmd_sync;;
+  report) cmd_report;;
+  *)      usage;;
+esac
