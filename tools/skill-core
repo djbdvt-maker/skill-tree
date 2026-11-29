@@ -26,7 +26,10 @@ USAGE
 ours() { [ -L "$1" ] || return 1; case "$(readlink "$1")" in "$ROOT"/skills/*|"$ROOT"/catalog) return 0;; esac; return 1; }
 
 cmd_sync() {
-  local t l n name
+  local t l n name count
+  if [ ! -f catalog/SKILL.md ] || [ ! -f catalog/LIBRARY.md ]; then
+    [ -f tools/build_catalog.py ] && python3 tools/build_catalog.py >/dev/null
+  fi
   for t in "${TARGETS[@]}"; do
     mkdir -p "$t"
     for l in "$t"/*; do                       # drop links we made that are no longer core
@@ -35,7 +38,7 @@ cmd_sync() {
       n=$(basename "$l"); [ "$n" = "skill-catalog" ] && continue
       grep -qxF "$n" core.txt || { rm "$l"; echo "removed $l"; }
     done
-    while read -r name; do
+    while IFS= read -r name || [ -n "$name" ]; do
       [ -z "$name" ] && continue
       [ -f "skills/$name/SKILL.md" ] || { echo "skip $name: not in skills/"; continue; }
       if [ -e "$t/$name" ] && ! ours "$t/$name"; then echo "skip $t/$name: exists and is not ours"; continue; fi
@@ -43,7 +46,8 @@ cmd_sync() {
     done < core.txt
     [ -f catalog/SKILL.md ] && ln -sfn "$ROOT/catalog" "$t/skill-catalog"
   done
-  echo "synced $(grep -c . core.txt) core skill(s) to ${#TARGETS[@]} location(s). Restart your agent sessions."
+  count=$(grep -c . core.txt || true)
+  echo "synced ${count:-0} core skill(s) to ${#TARGETS[@]} location(s). Restart your agent sessions."
   echo "Remember to commit: git add core.txt && git commit -m 'update core skills' && git push"
 }
 
@@ -113,7 +117,14 @@ for n in names:
         hint = 'promote?' if p >= 3 else ('cut?' if a >= 30 and s == 0 else 'ok')
     print(f"{n[:32]:32} {tier:8} {tok:>5} {s:>5} {p:>5} {a:>5}  {hint}")
 print(f"\nAlways-on (core) cost: ~{core_tok} tokens in every session.")
-print(f"Library descriptions: ~{lib_tok} tokens, paid only when the catalog is opened.")
+idx_path = os.path.join(root, 'catalog', 'SKILL.md')
+lib_path = os.path.join(root, 'catalog', 'LIBRARY.md')
+if os.path.isfile(idx_path) and os.path.isfile(lib_path):
+    idx_tok = len(open(idx_path, encoding='utf-8').read()) // 4
+    full_tok = len(open(lib_path, encoding='utf-8').read()) // 4
+    print(f"Catalog range index (SKILL.md): ~{idx_tok} tokens; full clustered library (LIBRARY.md): ~{full_tok} tokens (sliced per cluster).")
+else:
+    print(f"Library descriptions: ~{lib_tok} tokens, paid only when the catalog is opened.")
 print(f"Scanned {len(files)} Claude Code log files in {logs}. Counts are a rough hint, not proof.")
 PY
 }
