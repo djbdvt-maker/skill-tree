@@ -27,7 +27,7 @@ ours() { [ -L "$1" ] || return 1; case "$(readlink "$1")" in "$ROOT"/skills/*|"$
 
 cmd_sync() {
   local t l n name count
-  if [ ! -f catalog/SKILL.md ] || [ ! -f catalog/LIBRARY.md ]; then
+  if [ ! -f catalog/SKILL.md ]; then
     [ -f tools/build_catalog.py ] && python3 tools/build_catalog.py >/dev/null
   fi
   for t in "${TARGETS[@]}"; do

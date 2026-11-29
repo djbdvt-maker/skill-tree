@@ -51,9 +51,10 @@ class TestBuildCatalog(unittest.TestCase):
             _write_skill(root, "sec-scan", "sec-scan", "Security vulnerability scan for MCP servers and secrets.")
             _write_skill(root, "graph-map", "graph-map", "Knowledge graph builder for codebase architecture and communities.")
 
-            count, num_clusters, out_idx, out_lib = build_catalog.build_catalog(root)
+            count, num_clusters, out_idx, out_lib = build_catalog.build_catalog(root, mode="range")
             self.assertEqual(count, 5)
             self.assertEqual(num_clusters, 3)
+            assert out_lib is not None
 
             idx_text = out_idx.read_text(encoding="utf-8")
             lib_lines = out_lib.read_text(encoding="utf-8").splitlines()
@@ -98,9 +99,10 @@ class TestBuildCatalog(unittest.TestCase):
             _write_skill(root, "core-one", "core-one", "Always on skill.")
             (root / "core.txt").write_text("core-one\n", encoding="utf-8")
 
-            count, num_clusters, out_idx, out_lib = build_catalog.build_catalog(root)
+            count, num_clusters, out_idx, out_lib = build_catalog.build_catalog(root, mode="range")
             self.assertEqual(count, 2)
             self.assertEqual(num_clusters, 2)
+            assert out_lib is not None
             self.assertNotIn("core-one", out_lib.read_text(encoding="utf-8"))
             self.assertIn("Databases", out_idx.read_text(encoding="utf-8"))
             self.assertIn("Analytics", out_idx.read_text(encoding="utf-8"))
@@ -111,9 +113,10 @@ class TestBuildCatalog(unittest.TestCase):
             _write_skill(root, "only-core", "only-core", "Core skill.")
             (root / "core.txt").write_text("only-core\n", encoding="utf-8")
 
-            count, num_clusters, out_idx, out_lib = build_catalog.build_catalog(root)
+            count, num_clusters, out_idx, out_lib = build_catalog.build_catalog(root, mode="range")
             self.assertEqual(count, 0)
             self.assertEqual(num_clusters, 0)
+            assert out_lib is not None
             self.assertIn("_No non-core skills available._", out_idx.read_text(encoding="utf-8"))
             self.assertIn("_No non-core skills in library._", out_lib.read_text(encoding="utf-8"))
 
@@ -122,9 +125,10 @@ class TestBuildCatalog(unittest.TestCase):
             tmp_root = Path(tmp)
             # Copy pointers by symlinking real skills dir to verify against actual repo skills without mutating workspace.
             (tmp_root / "skills").symlink_to(ROOT / "skills")
-            count, num_clusters, out_idx, out_lib = build_catalog.build_catalog(tmp_root)
+            count, num_clusters, out_idx, out_lib = build_catalog.build_catalog(tmp_root, mode="range")
             self.assertEqual(count, 5)
             self.assertEqual(num_clusters, 3)
+            assert out_lib is not None
 
             idx_text = out_idx.read_text(encoding="utf-8")
             lib_lines = out_lib.read_text(encoding="utf-8").splitlines()
@@ -151,6 +155,47 @@ class TestBuildCatalog(unittest.TestCase):
             self.assertIn("Coverage / TDD", parsed_catalog.description)
             self.assertIn("Graphify / Query", parsed_catalog.description)
             self.assertIn("Review / Security", parsed_catalog.description)
+
+    def test_auto_mode_uses_flat_up_to_30_and_range_above_30(self) -> None:
+        from skillcatalog.catalog import build_catalog as pkg_build
+        from skillcatalog.cli import main as cli_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            skills_dir = root / "skills"
+            out_dir = root / "catalog"
+            for idx in range(30):
+                _write_skill(root, f"skill-{idx:02d}", f"skill-{idx:02d}", f"Testing skill number {idx}.")
+
+            res_flat = pkg_build(skills_dir=skills_dir, core_file=None, out_dir=out_dir)
+            self.assertEqual(res_flat.mode, "flat")
+            self.assertIsNone(res_flat.library_path)
+            self.assertFalse((out_dir / "LIBRARY.md").exists())
+            flat_text = res_flat.index_path.read_text(encoding="utf-8")
+            self.assertIn(str((skills_dir / "skill-00" / "SKILL.md").resolve()), flat_text)
+
+            # Adding the 31st skill flips the auto default to range mode.
+            _write_skill(root, "skill-30", "skill-30", "Testing skill number 30.")
+            rc = cli_main([
+                "build",
+                "--skills-dir", str(skills_dir),
+                "--core-file", str(root / "missing-core.txt"),
+                "--out-dir", str(out_dir),
+                "--threshold", "0.2",
+                "--max-cluster-size", "10",
+            ])
+            self.assertEqual(rc, 0)
+            self.assertTrue((out_dir / "LIBRARY.md").exists())
+
+            # Explicit --mode flat removes stale LIBRARY.md.
+            rc2 = cli_main([
+                "build",
+                "--skills-dir", str(skills_dir),
+                "--out-dir", str(out_dir),
+                "--mode", "flat",
+            ])
+            self.assertEqual(rc2, 0)
+            self.assertFalse((out_dir / "LIBRARY.md").exists())
 
 
 if __name__ == "__main__":
