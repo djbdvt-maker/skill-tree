@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+@unittest.skipIf(sys.platform == "win32", "tools/skill is a POSIX bash script")
 class TestSkillCli(unittest.TestCase):
     def _init_temp_repo(self, tmp: Path) -> Path:
         repo = tmp / "repo"

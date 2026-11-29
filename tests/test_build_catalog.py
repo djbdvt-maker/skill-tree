@@ -121,11 +121,22 @@ class TestBuildCatalog(unittest.TestCase):
             self.assertIn("_No non-core skills in library._", out_lib.read_text(encoding="utf-8"))
 
     def test_real_repo_skills_cluster_cleanly(self) -> None:
+        from skillcatalog.catalog import build_catalog as pkg_build
+
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
-            # Copy pointers by symlinking real skills dir to verify against actual repo skills without mutating workspace.
-            (tmp_root / "skills").symlink_to(ROOT / "skills")
-            count, num_clusters, out_idx, out_lib = build_catalog.build_catalog(tmp_root, mode="range")
+            res = pkg_build(
+                skills_dir=ROOT / "skills",
+                core_file=tmp_root / "core.txt",
+                out_dir=tmp_root / "catalog",
+                mode="range",
+            )
+            count, num_clusters, out_idx, out_lib = (
+                res.skill_count,
+                res.cluster_count,
+                res.index_path,
+                res.library_path,
+            )
             self.assertEqual(count, 5)
             self.assertEqual(num_clusters, 3)
             assert out_lib is not None
