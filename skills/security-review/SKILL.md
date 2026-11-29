@@ -509,3 +509,5 @@ Before ANY production deployment:
 ---
 
 **Remember**: Security is not optional. One vulnerability can compromise the entire platform. When in doubt, err on the side of caution.
+
+For cloud and deployment setups, also read `cloud-infrastructure-security.md` in this folder.

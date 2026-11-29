@@ -123,7 +123,7 @@ class TestBuildCatalog(unittest.TestCase):
             # Copy pointers by symlinking real skills dir to verify against actual repo skills without mutating workspace.
             (tmp_root / "skills").symlink_to(ROOT / "skills")
             count, num_clusters, out_idx, out_lib = build_catalog.build_catalog(tmp_root)
-            self.assertEqual(count, 6)
+            self.assertEqual(count, 5)
             self.assertEqual(num_clusters, 3)
 
             idx_text = out_idx.read_text(encoding="utf-8")
@@ -141,7 +141,7 @@ class TestBuildCatalog(unittest.TestCase):
                     if (m := re.match(r"^\d+\.\s+\*\*([^*]+)\*\*", line))
                 })
 
-            self.assertIn({"mcp-dependency-review", "security-review", "security-scan"}, groups)
+            self.assertIn({"mcp-dependency-review", "security-review"}, groups)
             self.assertIn({"python-testing", "tdd-workflow"}, groups)
             self.assertIn({"graphify"}, groups)
 

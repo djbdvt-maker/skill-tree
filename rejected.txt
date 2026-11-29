@@ -1,0 +1,1 @@
+security-scan   Claude-only (.claude/) and runs unpinned npx ecc-agentshield

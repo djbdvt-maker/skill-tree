@@ -14,6 +14,8 @@ usage:
   skill list <repo-url> [keyword]              list skills in an upstream repo
   skill add <repo-url> <name>... [--no-push]   review, add, commit, push
   skill update [--no-push]                     check pinned skills for upstream changes
+  skill remove <name>... [--no-push]           remove skills, rebuild catalog, commit, push
+  skill audit [name]                           static check for dead files, dangling refs, lock-in
   skill status                                 show what is in the library
 USAGE
 }
@@ -37,6 +39,39 @@ locate() {  # $1 = repo dir, $2 = skill name
   echo "$d"
 }
 
+audit_dir() {  # $1 = skill dir
+  local d="$1"
+  local f base found=0
+  echo "--- static audit ($d):"
+  while IFS= read -r f; do
+    base=$(basename "$f")
+    [ "$base" = "SKILL.md" ] || [ "$base" = "LICENSE" ] && continue
+    if ! grep -qF "$base" "$d/SKILL.md"; then
+      echo "  [dead-file] $base is not referenced in SKILL.md"
+      found=1
+    fi
+  done < <(find "$d" -maxdepth 2 -type f | sort)
+
+  local refs
+  refs=$(grep -nE '\.\./|ECC_ROOT|CLAUDE_PLUGIN_ROOT|scripts/setup-package-manager|mcp-server-patterns|bun-runtime' "$d/SKILL.md" || true)
+  if [ -n "$refs" ]; then
+    echo "  [dangling-ref] external/missing references in SKILL.md:"
+    echo "$refs" | sed 's/^/    /'
+    found=1
+  fi
+
+  local lockin
+  lockin=$(grep -nE '\.claude/|ecc-agentshield|npx -y|--break-system-packages' "$d/SKILL.md" || true)
+  if [ -n "$lockin" ]; then
+    echo "  [host-or-pkg] host/CLI lock-in or unpinned installer:"
+    echo "$lockin" | head -n 5 | sed 's/^/    /'
+    found=1
+  fi
+
+  [ "$found" -eq 0 ] && echo "  ok (no obvious dead files, dangling refs, or lock-in)"
+  return 0
+}
+
 review() {  # $1 = skill dir
   local d="$1"
   {
@@ -44,8 +79,7 @@ review() {  # $1 = skill dir
     echo "--- files:"; (cd "$d" && find . -type f | sort)
     echo; echo "--- SCRIPTS / executables (READ THESE):"
     find "$d" -type f \( -name '*.sh' -o -name '*.py' -o -name '*.js' -o -name '*.ts' -o -name '*.rb' -o -name '*.pl' -o -perm -u+x \) | sed "s|^$d/||" | sort | { grep . || echo "none"; }
-    echo; echo "--- references outside this folder:"
-    grep -nE '\.\./|agents/|hooks/|commands/|rules/' "$d/SKILL.md" || echo "none found"
+    echo; audit_dir "$d"
     echo; echo "--- risky patterns (a hint, NOT a substitute for reading):"
     grep -rnE 'curl|wget|eval|exec\(|rm -rf|base64|sudo|ssh|\.env|os\.system|subprocess' "$d" || echo "no obvious flags"
     echo; echo "--- SKILL.md:"; cat "$d/SKILL.md"
@@ -58,7 +92,9 @@ rebuild() { [ -f tools/build_catalog.py ] && python3 tools/build_catalog.py; ret
 
 finish() {  # $1 = commit message, $2 = push flag (1/0)
   rebuild
-  git add skills sources.txt
+  [ -x tools/skill-core ] && ./tools/skill-core sync >/dev/null || true
+  git add skills sources.txt core.txt
+  [ -f rejected.txt ] && git add rejected.txt
   git commit -q -m "$1" || { echo "nothing to commit"; return; }
   if [ "$2" -eq 1 ]; then
     if git push -q; then echo "pushed."; else echo "push failed; fix and run: git push"; fi
@@ -87,6 +123,9 @@ cmd_add() {
     d=$(locate "$dir" "$n")
     if [ -z "$d" ] || [ ! -f "$d/SKILL.md" ]; then echo "skip: '$n' not found"; continue; fi
     if [ -e "skills/$n" ]; then echo "skip: '$n' already in library (use: skill update)"; continue; fi
+    if [ -f rejected.txt ] && grep -qE "^$n[[:space:]]" rejected.txt; then
+      echo "note: '$n' was previously rejected ($(grep -E "^$n[[:space:]]" rejected.txt | head -n1))"
+    fi
     review "$d"
     if confirm "Add '$n' (you reviewed SKILL.md and every script)?"; then
       cp -r "$d" "skills/$n"
@@ -123,6 +162,39 @@ cmd_update() {
   if [ ${#changed[@]} -gt 0 ]; then finish "update ${changed[*]} (reviewed)" "$push"; else echo "no updates applied."; fi
 }
 
+cmd_remove() {
+  local push=1 args=() a
+  for a in "$@"; do if [ "$a" = "--no-push" ]; then push=0; else args+=("$a"); fi; done
+  [ ${#args[@]} -ge 1 ] || { usage; exit 1; }
+  local removed=() n reason
+  for n in "${args[@]}"; do
+    if [ ! -d "skills/$n" ]; then echo "skip: '$n' not in skills/"; continue; fi
+    rm -rf "skills/$n"
+    awk -v n="$n" '$1!=n' sources.txt > sources.tmp && mv sources.tmp sources.txt
+    if [ -f core.txt ]; then
+      awk -v n="$n" '$0!=n' core.txt > core.tmp && mv core.tmp core.txt
+    fi
+    read -r -p "Reason for removing '$n' (optional, saved to rejected.txt): " reason || reason=""
+    printf '%s   %s\n' "$n" "${reason:-removed}" >> rejected.txt
+    removed+=("$n")
+    echo "removed $n"
+  done
+  if [ ${#removed[@]} -gt 0 ]; then finish "remove ${removed[*]}" "$push"; else echo "nothing removed."; fi
+}
+
+cmd_audit() {
+  if [ $# -ge 1 ]; then
+    [ -d "skills/$1" ] || die "no such skill: $1"
+    audit_dir "skills/$1"
+    return
+  fi
+  local d
+  for d in skills/*; do
+    [ -f "$d/SKILL.md" ] || continue
+    audit_dir "$d"
+  done
+}
+
 cmd_status() {
   echo "Skills in library: $(find skills -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)"
   echo; column -t sources.txt 2>/dev/null || cat sources.txt
@@ -132,6 +204,8 @@ case "${1:-}" in
   list)   shift; cmd_list "$@";;
   add)    shift; cmd_add "$@";;
   update) shift; cmd_update "$@";;
+  remove) shift; cmd_remove "$@";;
+  audit)  shift; cmd_audit "$@";;
   status) cmd_status;;
   *)      usage;;
 esac
