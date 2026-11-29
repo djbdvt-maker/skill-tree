@@ -4,7 +4,9 @@ A plain-file catalog generator, static auditor, and token-cost estimator for age
 
 ## Why This Exists
 
-Installing dozens of skills globally loads every skill's name and description into every session's prompt. `skillcatalog` keeps only a small index always loaded and clusters library skills into plain markdown files that an agent reads on demand — with **no server, no embedding model, and no runtime network calls** (Python 3.10+ stdlib + PyYAML only).
+Installing dozens of skills globally loads every skill's name and description into every session's prompt. `skillcatalog` replaces those per-skill entries with a single `skill-catalog` skill so **only that catalog skill's frontmatter description is always loaded**, and the catalog body (plus full library in `range` mode) is loaded only on demand — with **no server, no embedding model, and no runtime network calls** (Python 3.10+ stdlib + PyYAML only).
+
+Run `skillcatalog cost` to see the always-on cost, cost when opened, and the break-even session open rate against installing every skill natively.
 
 ## 5-Minute Quickstart
 
@@ -18,11 +20,11 @@ skillcatalog build
 # 3. Audit skills for frontmatter errors, orphan files, dangling refs, and risk hints
 skillcatalog audit
 
-# 4. Estimate native vs. catalog token overhead
+# 4. Estimate native vs. catalog always-on cost, on-open cost, and break-even point
 skillcatalog cost
 ```
 
-If you are using the personal library wrapper scripts in `tools/`:
+If you are using the personal library wrapper scripts in `tools/` (**POSIX-only Bash scripts**, Linux/macOS/WSL):
 
 ```bash
 # Link core skills + catalog/ into ~/.claude/skills and ~/.gemini/config/skills
@@ -55,8 +57,9 @@ See [SECURITY.md](SECURITY.md) for the full trust model and reporting process, a
 ## Honest Limits
 
 - **On-demand lookup depends on agent behavior.** Putting skills behind `catalog/SKILL.md` only helps if the agent chooses to open the catalog when relevant (and, in `range` mode, honors the `StartLine`–`EndLine` slice in `catalog/LIBRARY.md`).
-- **Not yet systematically benchmarked.** Broad discovery rates across models and hosts have not been formally benchmarked; see `bench/` for the manual trial prompt set and scoring script.
-- **Keyword clustering has limits.** TF-IDF clustering relies on lexical overlap unless you add explicit `category:` tags in frontmatter.
+- **Native vs. catalog break-even depends on library size.** At ~5 skills, installing natively can be cheaper unless the catalog is opened in fewer than ~46% of sessions (`skillcatalog cost` calculates this for your corpus); the catalog pays off clearly once you carry dozens of skills.
+- **Not yet systematically benchmarked.** Broad discovery rates across models and hosts have not been formally benchmarked; see `bench/` (`bench/prompts.md`, `bench/generate_distractors.py`, `bench/results-template.csv`, `bench/score.py`) to run controlled native-vs-catalog trials.
+- **POSIX-only wrapper scripts.** `skillcatalog` itself is cross-platform Python, while `tools/skill` and `tools/skill-core` require POSIX Bash (`tests/test_skill_cli.py` skips on Windows).
 
 ## Running Tests
 

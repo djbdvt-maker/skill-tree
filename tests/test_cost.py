@@ -19,30 +19,38 @@ from skillcatalog.cost import compute_cost  # noqa: E402
 
 
 class TestCost(unittest.TestCase):
-    def test_cost_reports_estimates_for_flat_and_range_modes(self) -> None:
+    def test_cost_reports_always_on_opened_library_and_breakeven(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             skills = root / "skills"
             out = root / "catalog"
-            for name in ("alpha", "beta"):
+            for name in ("alpha", "beta", "gamma", "delta"):
                 d = skills / name
                 d.mkdir(parents=True)
                 (d / "SKILL.md").write_text(
-                    f"---\nname: {name}\ndescription: Use when testing {name} workflows.\n---\nBody\n",
+                    f"---\nname: {name}\ndescription: Use when testing {name} workflows across repositories and services.\n---\nBody\n",
                     encoding="utf-8",
                 )
 
             # Before build
             pre = compute_cost(skills, None, out)
-            self.assertEqual(pre.total_skills, 2)
-            self.assertIsNone(pre.catalog_index_est_tokens)
+            self.assertEqual(pre.total_skills, 4)
+            self.assertIsNone(pre.catalog_always_on_est_tokens)
+            self.assertIsNone(pre.catalog_when_opened_est_tokens)
             self.assertIsNone(pre.library_file_est_tokens)
+            self.assertIsNone(pre.break_even_open_pct)
 
-            # Flat mode: index present, LIBRARY.md absent
+            # Flat mode: frontmatter always-on < full opened catalog
             build_catalog(skills, None, out, mode="flat")
             flat_cost = compute_cost(skills, None, out)
-            self.assertIsNotNone(flat_cost.catalog_index_est_tokens)
+            assert flat_cost.catalog_always_on_est_tokens is not None
+            assert flat_cost.catalog_when_opened_est_tokens is not None
+            self.assertLess(
+                flat_cost.catalog_always_on_est_tokens,
+                flat_cost.catalog_when_opened_est_tokens,
+            )
             self.assertIsNone(flat_cost.library_file_est_tokens)
+            self.assertIsNotNone(flat_cost.break_even_open_pct)
 
             # Range mode: both index and LIBRARY.md present
             build_catalog(skills, None, out, mode="range")
@@ -57,8 +65,10 @@ class TestCost(unittest.TestCase):
             output = buf.getvalue()
             self.assertIn("characters / 4", output)
             self.assertIn("(a) Native always-on", output)
-            self.assertIn("(b) Catalog index only", output)
-            self.assertIn("(c) Full library file", output)
+            self.assertIn("(b) Catalog always-on", output)
+            self.assertIn("(c) Catalog cost when opened", output)
+            self.assertIn("(d) Full library file", output)
+            self.assertIn("Break-even:", output)
 
 
 if __name__ == "__main__":

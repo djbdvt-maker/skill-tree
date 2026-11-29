@@ -74,6 +74,8 @@ class TestAudit(unittest.TestCase):
             self.assertIn("env path: $ECC_ROOT/scripts/run.sh", item.external_deps)
             self.assertIn("missing sibling skill: other-skill", item.external_deps)
             self.assertEqual(item.risk_flags, ["curl", "eval", "npx"])
+            self.assertTrue(any(m.flag == "curl" and m.file == "SKILL.md" and "curl" in m.snippet for m in item.risk_matches))
+            self.assertIn("HINT (curl) SKILL.md:", out)
 
 
 if __name__ == "__main__":

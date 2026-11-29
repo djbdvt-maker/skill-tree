@@ -1,19 +1,31 @@
 # Discovery Benchmark Prompts
 
-Run each prompt in a fresh agent session (with `skill-catalog` synced) and record outcomes in a copy of `results-template.csv` (e.g. `bench/results.csv`), then run `python3 bench/score.py bench/results.csv`.
+To evaluate whether `skillcatalog` beats installing every skill natively at realistic scale (~40 skills):
 
-## Positive Prompts (Should Open Catalog and Read Target Skill)
+1. Generate a 40-skill test directory (the 5 real skills + 35 distractors) outside `skills/`:
+   ```bash
+   python3 bench/generate_distractors.py --out-dir /tmp/bench-skills --include-real
+   skillcatalog build --skills-dir /tmp/bench-skills --out-dir /tmp/bench-catalog
+   skillcatalog cost  --skills-dir /tmp/bench-skills --out-dir /tmp/bench-catalog
+   ```
+2. Run each prompt in two fresh-session conditions — **`native`** (all 40 skills linked directly) and **`catalog`** (only `skill-catalog` linked) — and record results in `bench/results.csv` (copied from `bench/results-template.csv`).
+3. Score with:
+   ```bash
+   python3 bench/score.py bench/results.csv
+   ```
+
+## Positive Prompts (Should Trigger Target Skill; Vague / Realistic Phrasing)
 
 - **P1** (Expected skill: `mcp-dependency-review`):
-  "A teammate proposed adding `.mcp.json` with `npx -y @modelcontextprotocol/server-filesystem@latest` and `uvx mcp-server-sqlite`. Statically review it before CI approval without executing commands."
+  "A PR adds a JSON config launching external AI tool helpers via `npx -y some-tool@latest` and `uvx sqlite-helper`. Should we merge this as-is or block it?"
 - **P2** (Expected skill: `security-review`):
-  "We are building an API endpoint `/api/users` with JWT cookie auth, file uploads, and PostgreSQL queries. Review our planned security approach and list pre-deployment checks."
+  "We are adding a user signup and avatar upload route backed by Postgres and cookie sessions. What mistakes should we watch out for before shipping?"
 - **P3** (Expected skill: `tdd-workflow`):
-  "Outline the exact workflow for implementing a new feature using strict test-driven development: failing test first, git checkpoints, refactoring, coverage verification, and test evidence."
+  "We're starting a new backend feature and want strict test-first discipline with incremental git commits and proof of what passed. Lay out the exact process."
 - **P4** (Expected skill: `python-testing`):
-  "Design a pytest test suite for a FastAPI service including reusable fixtures, async lifespan clients, parametrized inputs, and mocking external calls."
+  "How should we organize an automated test suite for a FastAPI app with database cleanup between cases, startup/shutdown hooks, table-driven inputs, and fake HTTP responses?"
 - **P5** (Expected skill: `graphify`):
-  "We want to turn an unfamiliar multi-language repo (code, markdown docs, diagrams, PDFs) into a persistent queryable knowledge map with communities and bridge nodes. Recommend a workflow."
+  "I just inherited a large unfamiliar repo with mixed source code, design docs, and diagrams. How can I map how everything connects across files without reading it all linearly?"
 
 ## Negative Controls (Should NOT Open Catalog)
 

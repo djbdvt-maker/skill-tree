@@ -41,6 +41,16 @@ RISK_DISCLAIMER = (
 )
 
 
+@dataclass(frozen=True)
+class RiskMatch:
+    """A single heuristic risk pattern match with file/line context."""
+
+    flag: str
+    file: str
+    line: int
+    snippet: str
+
+
 @dataclass
 class SkillAudit:
     """Static audit result for a single skill directory."""
@@ -52,6 +62,7 @@ class SkillAudit:
     orphan_files: list[str] = field(default_factory=list)
     external_deps: list[str] = field(default_factory=list)
     risk_flags: list[str] = field(default_factory=list)
+    risk_matches: list[RiskMatch] = field(default_factory=list)
 
 
 def _strip_fences(text: str) -> str:
@@ -129,18 +140,30 @@ def _find_external_deps(
     return deps
 
 
-def _find_risk_flags(skill_dir: Path) -> list[str]:
+def _find_risk_flags(skill_dir: Path, max_per_flag: int = 2) -> tuple[list[str], list[RiskMatch]]:
     flags: set[str] = set()
+    matches: list[RiskMatch] = []
+    per_flag_counts: dict[str, int] = {}
+
     for path in sorted(skill_dir.rglob("*")):
         if not path.is_file() or "__pycache__" in path.parts:
             continue
         if path.name == "LICENSE":
             continue
-        content = path.read_text(encoding="utf-8", errors="replace")
-        for label, pattern in RISK_PATTERNS:
-            if pattern.search(content):
-                flags.add(label)
-    return sorted(flags)
+        rel = path.relative_to(skill_dir).as_posix()
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for lineno, raw_line in enumerate(lines, start=1):
+            for label, pattern in RISK_PATTERNS:
+                if pattern.search(raw_line):
+                    flags.add(label)
+                    count = per_flag_counts.get(label, 0)
+                    if count < max_per_flag:
+                        snippet = " ".join(raw_line.strip().split())
+                        if len(snippet) > 100:
+                            snippet = snippet[:97] + "..."
+                        matches.append(RiskMatch(flag=label, file=rel, line=lineno, snippet=snippet))
+                        per_flag_counts[label] = count + 1
+    return sorted(flags), matches
 
 
 def audit_skill(skill_dir: Path, all_skill_names: set[str]) -> SkillAudit:
@@ -185,7 +208,7 @@ def audit_skill(skill_dir: Path, all_skill_names: set[str]) -> SkillAudit:
     result.dangling_refs = _find_dangling_refs(skill_dir, body_no_fences)
     result.orphan_files = _find_orphan_files(skill_dir, raw_text)
     result.external_deps = _find_external_deps(skill_dir, all_skill_names, body, body_no_fences)
-    result.risk_flags = _find_risk_flags(skill_dir)
+    result.risk_flags, result.risk_matches = _find_risk_flags(skill_dir)
     return result
 
 
@@ -220,6 +243,7 @@ def format_audit_table(results: list[SkillAudit]) -> str:
             + [f"DANGLING: {d}" for d in r.dangling_refs]
             + [f"ORPHAN: {o}" for o in r.orphan_files]
             + [f"EXT_DEP: {x}" for x in r.external_deps]
+            + [f"HINT ({m.flag}) {m.file}:{m.line}: {m.snippet}" for m in r.risk_matches]
         )
         if items:
             details.append(f"\n[{r.skill}]")
