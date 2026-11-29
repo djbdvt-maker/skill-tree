@@ -1,1 +1,1 @@
-security-scan   Claude-only (.claude/) and runs unpinned npx ecc-agentshield
+security-scan | 2026-11-29 | Claude-only (.claude/) and runs unpinned npx ecc-agentshield

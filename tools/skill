@@ -14,7 +14,7 @@ usage:
   skill list <repo-url> [keyword]              list skills in an upstream repo
   skill add <repo-url> <name>... [--no-push]   review, add, commit, push
   skill update [--no-push]                     check pinned skills for upstream changes
-  skill remove <name>... [--no-push]           remove skills, rebuild catalog, commit, push
+  skill remove <name> [--reason "..."]         confirm, remove, log reason, rebuild, commit (no push)
   skill audit [name]                           static check for dead files, dangling refs, lock-in
   skill status                                 show what is in the library
 USAGE
@@ -123,8 +123,8 @@ cmd_add() {
     d=$(locate "$dir" "$n")
     if [ -z "$d" ] || [ ! -f "$d/SKILL.md" ]; then echo "skip: '$n' not found"; continue; fi
     if [ -e "skills/$n" ]; then echo "skip: '$n' already in library (use: skill update)"; continue; fi
-    if [ -f rejected.txt ] && grep -qE "^$n[[:space:]]" rejected.txt; then
-      echo "note: '$n' was previously rejected ($(grep -E "^$n[[:space:]]" rejected.txt | head -n1))"
+    if [ -f rejected.txt ] && grep -qE "^$n([[:space:]]|\|)" rejected.txt; then
+      echo "WARNING: '$n' was previously rejected: $(grep -E "^$n([[:space:]]|\|)" rejected.txt | head -n1)" >&2
     fi
     review "$d"
     if confirm "Add '$n' (you reviewed SKILL.md and every script)?"; then
@@ -163,23 +163,41 @@ cmd_update() {
 }
 
 cmd_remove() {
-  local push=1 args=() a
-  for a in "$@"; do if [ "$a" = "--no-push" ]; then push=0; else args+=("$a"); fi; done
-  [ ${#args[@]} -ge 1 ] || { usage; exit 1; }
-  local removed=() n reason
-  for n in "${args[@]}"; do
-    if [ ! -d "skills/$n" ]; then echo "skip: '$n' not in skills/"; continue; fi
-    rm -rf "skills/$n"
-    awk -v n="$n" '$1!=n' sources.txt > sources.tmp && mv sources.tmp sources.txt
-    if [ -f core.txt ]; then
-      awk -v n="$n" '$0!=n' core.txt > core.tmp && mv core.tmp core.txt
-    fi
-    read -r -p "Reason for removing '$n' (optional, saved to rejected.txt): " reason || reason=""
-    printf '%s   %s\n' "$n" "${reason:-removed}" >> rejected.txt
-    removed+=("$n")
-    echo "removed $n"
+  local name="" reason=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --reason)
+        shift
+        [ $# -ge 1 ] || die "--reason requires a value"
+        reason="$1"
+        ;;
+      --reason=*)
+        reason="${1#--reason=}"
+        ;;
+      -*)
+        die "unknown option: $1"
+        ;;
+      *)
+        [ -z "$name" ] || die "remove accepts one skill name at a time"
+        name="$1"
+        ;;
+    esac
+    shift
   done
-  if [ ${#removed[@]} -gt 0 ]; then finish "remove ${removed[*]}" "$push"; else echo "nothing removed."; fi
+  [ -n "$name" ] || { usage; exit 1; }
+  [ -d "skills/$name" ] || die "'$name' not in skills/"
+  confirm "Remove '$name' from skills/, sources.txt, and core.txt?" || { echo "aborted."; return 0; }
+  if [ -z "$reason" ]; then
+    read -r -p "Reason for removing '$name' (optional, saved to rejected.txt): " reason || reason=""
+  fi
+  rm -rf "skills/$name"
+  [ -f sources.txt ] && awk -v n="$name" '$1!=n' sources.txt > sources.tmp && mv sources.tmp sources.txt
+  if [ -f core.txt ]; then
+    awk -v n="$name" '$0!=n' core.txt > core.tmp && mv core.tmp core.txt
+  fi
+  printf '%s | %s | %s\n' "$name" "$(date +%F)" "${reason:-removed}" >> rejected.txt
+  echo "removed $name"
+  finish "remove $name" 0
 }
 
 cmd_audit() {
