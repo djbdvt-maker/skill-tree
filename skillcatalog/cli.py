@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from skillcatalog.audit import run_audit
@@ -41,8 +42,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _configure_utf8_stdout() -> None:
+    """Avoid cp1252 UnicodeEncodeError on Windows terminals while leaving StringIO mocks untouched."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point returning an integer exit status."""
+    _configure_utf8_stdout()
     parser = build_parser()
     args = parser.parse_args(argv)
 
