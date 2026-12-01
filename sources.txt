@@ -3,3 +3,9 @@ tdd-workflow   own   -
 mcp-dependency-review   own   -
 python-testing   https://github.com/affaan-m/ECC   4adeee6
 graphify   https://github.com/Graphify-Labs/graphify   5d962d2
+python-pro   https://github.com/rmyndharis/antigravity-skills   2ee2cf7
+async-python-patterns   https://github.com/rmyndharis/antigravity-skills   2ee2cf7
+python-performance-optimization   https://github.com/rmyndharis/antigravity-skills   2ee2cf7
+python-packaging   https://github.com/rmyndharis/antigravity-skills   2ee2cf7
+python-development-python-scaffold   https://github.com/rmyndharis/antigravity-skills   2ee2cf7
+uv-package-manager   https://github.com/rmyndharis/antigravity-skills   2ee2cf7

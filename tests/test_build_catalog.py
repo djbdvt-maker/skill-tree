@@ -123,26 +123,43 @@ class TestBuildCatalog(unittest.TestCase):
     def test_real_repo_skills_cluster_cleanly(self) -> None:
         from skillcatalog.catalog import build_catalog as pkg_build
 
+        skill_names = {
+            p.name
+            for p in (ROOT / "skills").iterdir()
+            if p.is_dir() and (p / "SKILL.md").is_file()
+        }
+        core_names = {
+            line.strip()
+            for line in (ROOT / "core.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        }
+
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
+            res_all = pkg_build(
+                skills_dir=ROOT / "skills",
+                core_file=tmp_root / "empty-core.txt",
+                out_dir=tmp_root / "catalog-all",
+                mode="range",
+            )
+            self.assertEqual(res_all.skill_count, len(skill_names))
+            assert res_all.library_path is not None
+
+            lib_all_text = res_all.library_path.read_text(encoding="utf-8")
+            for name in skill_names:
+                self.assertIn(f"**{name}**", lib_all_text)
+
             res = pkg_build(
                 skills_dir=ROOT / "skills",
-                core_file=tmp_root / "core.txt",
+                core_file=ROOT / "core.txt",
                 out_dir=tmp_root / "catalog",
                 mode="range",
             )
-            count, num_clusters, out_idx, out_lib = (
-                res.skill_count,
-                res.cluster_count,
-                res.index_path,
-                res.library_path,
-            )
-            self.assertEqual(count, 5)
-            self.assertEqual(num_clusters, 3)
-            assert out_lib is not None
+            self.assertEqual(res.skill_count, len(skill_names - core_names))
+            assert res.library_path is not None
 
-            idx_text = out_idx.read_text(encoding="utf-8")
-            lib_lines = out_lib.read_text(encoding="utf-8").splitlines()
+            idx_text = res.index_path.read_text(encoding="utf-8")
+            lib_lines = res.library_path.read_text(encoding="utf-8").splitlines()
             groups = []
             for _, _, _, _, s_line, e_line in re.findall(
                 r"^\|\s*(.+?)\s*\|\s*(\d+)–(\d+)\s*\((\d+)\)\s*\|\s*L(\d+)–L(\d+)\s*\|",
@@ -160,7 +177,7 @@ class TestBuildCatalog(unittest.TestCase):
             self.assertIn({"python-testing", "tdd-workflow"}, groups)
             self.assertIn({"graphify"}, groups)
 
-            parsed_catalog = build_catalog.parse_skill(out_idx)
+            parsed_catalog = build_catalog.parse_skill(res.index_path)
             self.assertIsNotNone(parsed_catalog)
             assert parsed_catalog is not None
             self.assertIn("Coverage / TDD", parsed_catalog.description)

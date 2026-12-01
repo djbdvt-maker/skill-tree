@@ -98,15 +98,22 @@ class TestBenchScore(unittest.TestCase):
             passed_low, _ = score.score_csv(p_low)
             self.assertFalse(passed_low)
 
-    def test_generate_distractors_creates_40_skills_triggering_range_mode(self) -> None:
+    def test_generate_distractors_creates_over_30_skills_triggering_range_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             skills_dir = tmp_path / "bench-skills"
             out_dir = tmp_path / "bench-catalog"
+            real_count = sum(
+                1
+                for p in (ROOT / "skills").iterdir()
+                if p.is_dir() and (p / "SKILL.md").is_file()
+            )
+            expected_total = real_count + 35
             total = generate_distractors.generate_distractors(skills_dir, count=35, include_real=True)
-            self.assertEqual(total, 40)
+            self.assertEqual(total, expected_total)
             res = build_catalog(skills_dir=skills_dir, core_file=None, out_dir=out_dir)
-            self.assertEqual(res.skill_count, 40)
+            self.assertEqual(res.skill_count, expected_total)
+            self.assertGreater(res.skill_count, 30)
             self.assertEqual(res.mode, "range")
             self.assertIsNotNone(res.library_path)
 
